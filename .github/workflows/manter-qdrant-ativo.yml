@@ -1,0 +1,21 @@
+name: Manter Qdrant Ativo
+
+on:
+  schedule:
+    - cron: '0 9 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-qdrant:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar coleção no Qdrant
+        env:
+          QDRANT_URL: ${{ secrets.QDRANT_URL }}
+          QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
+        run: |
+          curl --fail --silent --show-error \
+            -X POST "${QDRANT_URL%/}/collections/cdc_vetores/points/scroll" \
+            -H "api-key: ${QDRANT_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"limit": 1, "with_payload": false, "with_vector": false}'
