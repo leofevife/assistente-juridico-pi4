@@ -2,6 +2,8 @@ import math
 import re
 import unicodedata
 
+import httpx
+
 from langchain_core.callbacks import AsyncCallbackManagerForRetrieverRun, CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
@@ -118,6 +120,69 @@ class RetrieverCDC(BaseRetriever):
         return self._selecionar_documentos(query, documentos)
 
 
+class CloudflareWorkersAIEmbeddings(Embeddings):
+    def __init__(
+        self,
+        account_id: str,
+        api_token: str,
+        model: str = "@cf/baai/bge-m3",
+        timeout: float = 30.0,
+        base_url: str = "https://api.cloudflare.com/client/v4",
+        transport: httpx.BaseTransport | None = None,
+        async_transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        self.account_id = account_id.strip()
+        self.api_token = api_token.strip()
+        self.model = model.strip()
+        self.timeout = timeout
+        self.base_url = base_url.rstrip("/")
+        self._transport = transport
+        self._async_transport = async_transport
+
+    @property
+    def _url(self) -> str:
+        return f"{self.base_url}/accounts/{self.account_id}/ai/run/{self.model}"
+
+    @property
+    def _cabecalhos(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.api_token}",
+            "Content-Type": "application/json",
+        }
+
+    @staticmethod
+    def _extrair_vetores(payload: dict, esperado: int) -> list[list[float]]:
+        if payload.get("success") is False:
+            raise RuntimeError(f"Erro na API Cloudflare Workers AI: {payload.get('errors')}")
+        resultado = payload.get("result") if isinstance(payload.get("result"), dict) else payload
+        vetores = resultado.get("data")
+        if not isinstance(vetores, list) or len(vetores) != esperado:
+            raise RuntimeError("Resposta inválida da API Cloudflare Workers AI.")
+        return [[float(valor) for valor in vetor] for vetor in vetores]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        with httpx.Client(timeout=self.timeout, transport=self._transport) as cliente:
+            resposta = cliente.post(self._url, headers=self._cabecalhos, json={"text": texts})
+            resposta.raise_for_status()
+            return self._extrair_vetores(resposta.json(), len(texts))
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed_documents([text])[0]
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        async with httpx.AsyncClient(timeout=self.timeout, transport=self._async_transport) as cliente:
+            resposta = await cliente.post(self._url, headers=self._cabecalhos, json={"text": texts})
+            resposta.raise_for_status()
+            return self._extrair_vetores(resposta.json(), len(texts))
+
+    async def aembed_query(self, text: str) -> list[float]:
+        return (await self.aembed_documents([text]))[0]
+
+
 class CDCVectorRepository:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or obter_settings()
@@ -139,7 +204,20 @@ class CDCVectorRepository:
         )
 
     def _criar_embeddings(self) -> Embeddings:
-        if self.settings.usar_embedding_remoto:
+        provedor = self.settings.provedor_embedding_efetivo
+        if provedor == "cloudflare":
+            account_id = (self.settings.cloudflare_account_id or "").strip()
+            token = self.settings.cloudflare_api_token.get_secret_value().strip() if self.settings.cloudflare_api_token else ""
+            if not account_id or not token:
+                raise ValueError("CLOUDFLARE_ACCOUNT_ID e CLOUDFLARE_API_TOKEN são obrigatórios para uso do Cloudflare Workers AI.")
+            return CloudflareWorkersAIEmbeddings(
+                account_id=account_id,
+                api_token=token,
+                model=self.settings.cloudflare_modelo_embedding,
+                timeout=self.settings.embedding_timeout_segundos,
+            )
+
+        if provedor == "api":
             token = self.settings.hf_api_token.get_secret_value().strip() if self.settings.hf_api_token else ""
             if not token:
                 raise ValueError("HF_API_TOKEN ausente no arquivo .env para uso do endpoint de embeddings da Hugging Face")

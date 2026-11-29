@@ -52,7 +52,7 @@ flowchart LR
 | **Frontend** | Vue 3 (`<script setup lang="ts">`), TypeScript 5.8, Vite 7, `marked`, `DOMPurify`, `@fontsource` (Newsreader, Instrument Sans, IBM Plex Mono) |
 | **Backend / API** | Python, FastAPI, Uvicorn, Pydantic v2 (`pydantic-settings`), Rate Limiting por IP |
 | **Orquestração RAG & LLM** | LangChain (`langchain-core`, `langchain-groq`), `ChatGroq` (`openai/gpt-oss-120b` com fallbacks para `openai/gpt-oss-20b` e `qwen/qwen3.8-27b`) |
-| **Embeddings & Banco Vetorial** | `BAAI/bge-m3` (1024 dimensões) via `HuggingFaceEndpointEmbeddings` (`hf-inference` HTTP em produção) ou `HuggingFaceEmbeddings` local (`sentence-transformers`), Qdrant Cloud (`langchain-qdrant`, `qdrant-client`) |
+| **Embeddings & Banco Vetorial** | `BAAI/bge-m3` (1024 dimensões) via Cloudflare Workers AI (`@cf/baai/bge-m3`), `HuggingFaceEndpointEmbeddings` (`hf-inference`) ou `HuggingFaceEmbeddings` local (`sentence-transformers`), Qdrant Cloud (`langchain-qdrant`, `qdrant-client`) |
 | **Ingestão de Dados** | `pdfplumber` e expressões regulares em Python com preservação de `Título`, `Capítulo`, `Seção` e `Artigo` |
 | **Testes & Avaliação** | `pytest` + `httpx` (70 testes Python), Vitest + `@vue/test-utils` + `jsdom` (32 testes frontend), `ragas==0.4.4` |
 | **Automação (CI)** | GitHub Actions (`manter-qdrant-ativo.yml` — leitura periódica a cada 3 dias para evitar hibernação do cluster gratuito no Qdrant Cloud) |
@@ -89,7 +89,9 @@ assistente-juridico/
 │   ├── extrair_pdf.py           # Extração e limpeza de quebras de linha do PDF oficial
 │   └── ingestao.py              # Parser estruturado por artigo, embedding e carga no Qdrant
 ├── docs/                        # Documentação técnica versionada
+├── Dockerfile                   # Build multi-stage em container único (Frontend Vue + API FastAPI)
 ├── pytest.ini                   # Configuração do pytest (backend/tests e avaliacao/tests)
+├── render.yaml                  # Blueprint de deploy gratuito no Render (Web Service Docker)
 ├── requirements.txt             # Dependências enxutas de produção da API (embeddings via endpoint HTTP)
 ├── requirements-dev.txt         # Dependências completas (ingestão, embeddings locais, testes e RAGAS)
 └── README.md                    # Visão geral do repositório
@@ -116,7 +118,7 @@ pip install -r requirements-dev.txt
 ```
 
 > [!TIP]
-> Para instalar apenas as dependências **enxutas de execução da API em produção** (sem `sentence-transformers`/`torch` nem `pdfplumber`, usando o endpoint HTTP da Hugging Face com `HF_API_TOKEN`), utilize `pip install -r requirements.txt`. No Windows com Python 3.14, caso alguma subdependência de `ragas==0.4.4` apresente incompatibilidade de instalação, consulte a instrução específica em [avaliacao/README.md](avaliacao/README.md).
+> Para instalar apenas as dependências **enxutas de execução da API em produção** (sem `sentence-transformers`/`torch` nem `pdfplumber`, usando embeddings via HTTP no **Cloudflare Workers AI** ou na Hugging Face), utilize `pip install -r requirements.txt`. No Windows com Python 3.14, caso alguma subdependência de `ragas==0.4.4` apresente incompatibilidade de instalação, consulte a instrução específica em [avaliacao/README.md](avaliacao/README.md).
 
 ### 2. Configurar variáveis de ambiente
 
@@ -136,8 +138,11 @@ Principais variáveis disponíveis em `backend/.env`:
 | `GROQ_API_KEY` | Chave da API Groq | *(obrigatório)* |
 | `GROQ_MODELO` | Modelo principal de geração | `openai/gpt-oss-120b` |
 | `MODELO_EMBEDDING` | Modelo de embedding (HuggingFace) | `BAAI/bge-m3` |
-| `EMBEDDING_PROVEDOR` | Modo do embedding: `auto`, `api` (`hf-inference`) ou `local` | `auto` |
-| `HF_API_TOKEN` | Token da Hugging Face (opcional; ativa endpoint HTTP no modo `auto` e obrigatório em `api`) | *(vazio)* |
+| `EMBEDDING_PROVEDOR` | Modo do embedding: `auto`, `cloudflare`, `api` (`hf-inference`) ou `local` | `auto` |
+| `HF_API_TOKEN` | Token da Hugging Face (opcional; ativa endpoint HTTP no modo `auto` quando sem Cloudflare e obrigatório em `api`) | *(vazio)* |
+| `CLOUDFLARE_ACCOUNT_ID` | Account ID da Cloudflare (opcional; ativa Workers AI no modo `auto` e obrigatório em `cloudflare`) | *(vazio)* |
+| `CLOUDFLARE_API_TOKEN` | Token com permissão **Workers AI: Read** (opcional; obrigatório em `cloudflare`) | *(vazio)* |
+| `CLOUDFLARE_MODELO_EMBEDDING` | Modelo de embedding no Cloudflare Workers AI | `@cf/baai/bge-m3` |
 | `RETRIEVER_K` | Quantidade de trechos no contexto final | `4` |
 | `CORS_ORIGENS` | Origens permitidas no CORS | `http://localhost:5173,http://localhost:3000` |
 | `RATE_LIMIT_REQUISICOES` | Máximo de requisições por janela/IP | `20` |
@@ -181,6 +186,16 @@ npm run dev
 
 - Interface web: `http://localhost:5173`
 - Em desenvolvimento, o Vite faz proxy automático das chamadas de API para `http://localhost:8000` (configurável em [frontend/.env.example](frontend/.env.example)).
+
+---
+
+## Deploy Gratuito (Render Free + Cloudflare Workers AI)
+
+O projeto possui suporte para execução em **container único** ([Dockerfile](Dockerfile) + [render.yaml](render.yaml)), onde o próprio FastAPI serve o build estático do frontend (`frontend/dist`) e as rotas `/api/v1/...` no mesmo domínio.
+
+1. Crie uma conta gratuita na **Cloudflare** (sem cartão de crédito) e obtenha seu **Account ID** e um **API Token** com permissão **Workers AI: Read** (limite gratuito de 10.000 Neurons/dia para `@cf/baai/bge-m3`, compatível com os vetores já indexados no Qdrant Cloud).
+2. No **Render**, crie um novo **Blueprint** (ou **Web Service → Docker**) apontando para este repositório.
+3. Preencha as variáveis secretas configuradas em [render.yaml](render.yaml): `QDRANT_URL`, `QDRANT_API_KEY`, `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_API_TOKEN`.
 
 ---
 

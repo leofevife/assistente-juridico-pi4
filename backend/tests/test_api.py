@@ -140,3 +140,42 @@ def test_documentacao_desabilitada_em_producao():
 def test_documentacao_disponivel_fora_de_producao(cliente):
     assert cliente.get("/docs").status_code == 200
 
+
+def _criar_frontend_dist(tmp_path):
+    dist = tmp_path / "dist"
+    assets = dist / "assets"
+    assets.mkdir(parents=True)
+    (dist / "index.html").write_text("<html><body>Consulta CDC</body></html>", encoding="utf-8")
+    (dist / "favicon.svg").write_text("<svg></svg>", encoding="utf-8")
+    (assets / "app.js").write_text("console.log('ok');", encoding="utf-8")
+    return dist
+
+
+def test_serve_frontend_estatico_e_respeita_rotas_de_api(tmp_path):
+    dist = _criar_frontend_dist(tmp_path)
+    app = create_app(
+        settings=criar_settings(AMBIENTE="producao"),
+        inicializar_servicos=False,
+        frontend_dist=dist,
+    )
+    with TestClient(app) as cliente:
+        raiz = cliente.get("/")
+        asset = cliente.get("/assets/app.js")
+        favicon = cliente.get("/favicon.svg")
+        rota_spa = cliente.get("/consulta")
+        docs = cliente.get("/docs")
+        openapi = cliente.get("/openapi.json")
+        api_inexistente = cliente.get("/api/v1/nao-existe")
+
+    assert raiz.status_code == 200
+    assert "Consulta CDC" in raiz.text
+    assert raiz.headers["Cache-Control"] == "no-store"
+    assert asset.status_code == 200
+    assert asset.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+    assert favicon.status_code == 200
+    assert rota_spa.status_code == 200
+    assert "Consulta CDC" in rota_spa.text
+    assert docs.status_code == 404
+    assert openapi.status_code == 404
+    assert api_inexistente.status_code == 404
+

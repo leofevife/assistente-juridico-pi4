@@ -38,7 +38,8 @@ Copy-Item backend/.env.example backend/.env   # preencha as chaves
 
 ### Modo de Embedding (`EMBEDDING_PROVEDOR`)
 
-- `auto` *(padrão)*: utiliza `HuggingFaceEndpointEmbeddings` (provedor `hf-inference` via HTTP) se `HF_API_TOKEN` (ou `HUGGINGFACEHUB_API_TOKEN` / `HF_TOKEN`) estiver preenchido; caso contrário, carrega o `BAAI/bge-m3` localmente via `sentence-transformers`.
+- `auto` *(padrão)*: prioriza **Cloudflare Workers AI** se `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_API_TOKEN` estiverem preenchidos; senão usa `HuggingFaceEndpointEmbeddings` caso `HF_API_TOKEN` (ou `HUGGINGFACEHUB_API_TOKEN` / `HF_TOKEN`) esteja definido; caso contrário, carrega o `BAAI/bge-m3` localmente via `sentence-transformers`.
+- `cloudflare`: força o uso da API HTTP gratuita do **Cloudflare Workers AI** (`CLOUDFLARE_MODELO_EMBEDDING=@cf/baai/bge-m3`, exigindo `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_API_TOKEN`), ideal para produção em planos com pouca RAM como o Render Free.
 - `api`: força o uso do endpoint HTTP da Hugging Face (exige `HF_API_TOKEN`), eliminando a necessidade de instalar `sentence-transformers`/`torch` ou carregar o modelo na memória RAM em produção.
 - `local`: força o carregamento local via `HuggingFaceEmbeddings` em CPU.
 

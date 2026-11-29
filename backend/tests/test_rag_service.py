@@ -242,3 +242,88 @@ def test_repositorio_usa_embeddings_locais_quando_configurado(monkeypatch):
     assert chamadas["local"]["model_name"] == "BAAI/bge-m3"
     assert chamadas["qdrant"]["validate_collection_config"] is True
 
+
+def test_repositorio_cria_embeddings_via_cloudflare(monkeypatch):
+    from backend.data import repositorio_vetorial
+    from backend.tests.fakes import criar_settings
+
+    capturado: dict[str, object] = {}
+
+    def falso_from_existing(**kwargs):
+        capturado.update(kwargs)
+        return "vector-store-cloudflare"
+
+    monkeypatch.setattr(repositorio_vetorial.QdrantVectorStore, "from_existing_collection", falso_from_existing)
+
+    settings = criar_settings(
+        EMBEDDING_PROVEDOR="cloudflare",
+        CLOUDFLARE_ACCOUNT_ID="conta-cf-teste",
+        CLOUDFLARE_API_TOKEN="token-cf-teste",
+    )
+    repo = repositorio_vetorial.CDCVectorRepository(settings=settings)
+
+    assert isinstance(repo.embeddings, repositorio_vetorial.CloudflareWorkersAIEmbeddings)
+    assert repo.embeddings.model == "@cf/baai/bge-m3"
+    assert repo.embeddings.account_id == "conta-cf-teste"
+    assert repo.embeddings.api_token == "token-cf-teste"
+    assert capturado["validate_collection_config"] is False
+
+
+def test_repositorio_exige_credenciais_cloudflare_no_modo_cloudflare(monkeypatch):
+    from backend.data.repositorio_vetorial import CDCVectorRepository
+    from backend.tests.fakes import criar_settings
+
+    for var in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+
+    repo = object.__new__(CDCVectorRepository)
+    repo.settings = criar_settings(EMBEDDING_PROVEDOR="cloudflare")
+
+    with pytest.raises(ValueError, match="CLOUDFLARE_ACCOUNT_ID"):
+        repo._criar_embeddings()
+
+
+def test_cloudflare_workers_ai_embeddings_sincrono_assincrono_e_erro():
+    import json
+    import httpx
+    from backend.data.repositorio_vetorial import CloudflareWorkersAIEmbeddings
+
+    requisicoes: list[httpx.Request] = []
+
+    def handler_sucesso(request: httpx.Request) -> httpx.Response:
+        requisicoes.append(request)
+        corpo = json.loads(request.content.decode("utf-8"))
+        vetores = [[float(i + 1), 0.5] for i in range(len(corpo["text"]))]
+        return httpx.Response(200, json={"success": True, "errors": [], "result": {"data": vetores}})
+
+    embeddings = CloudflareWorkersAIEmbeddings(
+        account_id="acc-123",
+        api_token="tok-456",
+        transport=httpx.MockTransport(handler_sucesso),
+        async_transport=httpx.MockTransport(handler_sucesso),
+    )
+
+    vetor_query = embeddings.embed_query("direito de arrependimento")
+    vetores_docs = embeddings.embed_documents(["texto 1", "texto 2"])
+    vetor_async = asyncio.run(embeddings.aembed_query("vicio oculto"))
+    assert embeddings.embed_documents([]) == []
+
+    assert vetor_query == [1.0, 0.5]
+    assert vetores_docs == [[1.0, 0.5], [2.0, 0.5]]
+    assert vetor_async == [1.0, 0.5]
+    assert len(requisicoes) == 3
+    assert requisicoes[0].url.path == "/client/v4/accounts/acc-123/ai/run/@cf/baai/bge-m3"
+    assert requisicoes[0].headers["authorization"] == "Bearer tok-456"
+    assert json.loads(requisicoes[1].content.decode("utf-8")) == {"text": ["texto 1", "texto 2"]}
+
+    def handler_erro(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": False, "errors": [{"message": "token invalido"}]})
+
+    embeddings_erro = CloudflareWorkersAIEmbeddings(
+        account_id="acc-123",
+        api_token="tok-456",
+        transport=httpx.MockTransport(handler_erro),
+    )
+    with pytest.raises(RuntimeError, match="Cloudflare Workers AI"):
+        embeddings_erro.embed_query("teste")
+

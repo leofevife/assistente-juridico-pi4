@@ -35,6 +35,10 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("HF_API_TOKEN", "HUGGINGFACEHUB_API_TOKEN", "HF_TOKEN"),
     )
+    cloudflare_account_id: str | None = Field(default=None, alias="CLOUDFLARE_ACCOUNT_ID")
+    cloudflare_api_token: SecretStr | None = Field(default=None, alias="CLOUDFLARE_API_TOKEN")
+    cloudflare_modelo_embedding: str = Field(default="@cf/baai/bge-m3", alias="CLOUDFLARE_MODELO_EMBEDDING")
+    embedding_timeout_segundos: float = Field(default=30.0, gt=0, alias="EMBEDDING_TIMEOUT_SEGUNDOS")
     embedding_provedor: str = Field(default="auto", alias="EMBEDDING_PROVEDOR")
     retriever_k: int = Field(default=4, ge=1, le=20, alias="RETRIEVER_K")
 
@@ -64,18 +68,35 @@ class Settings(BaseSettings):
             normalizado = valor.strip().lower()
             if normalizado == "huggingface_api":
                 normalizado = "api"
-            if normalizado not in {"auto", "api", "local"}:
-                raise ValueError("EMBEDDING_PROVEDOR deve ser 'auto', 'api' ou 'local'.")
+            elif normalizado in {"cloudflare_ai", "workers_ai"}:
+                normalizado = "cloudflare"
+            if normalizado not in {"auto", "api", "cloudflare", "local"}:
+                raise ValueError("EMBEDDING_PROVEDOR deve ser 'auto', 'api', 'cloudflare' ou 'local'.")
             return normalizado
         return valor
 
     @property
+    def tem_credenciais_cloudflare(self) -> bool:
+        return bool(
+            self.cloudflare_account_id
+            and self.cloudflare_account_id.strip()
+            and self.cloudflare_api_token
+            and self.cloudflare_api_token.get_secret_value().strip()
+        )
+
+    @property
+    def provedor_embedding_efetivo(self) -> str:
+        if self.embedding_provedor != "auto":
+            return self.embedding_provedor
+        if self.tem_credenciais_cloudflare:
+            return "cloudflare"
+        if self.hf_api_token and self.hf_api_token.get_secret_value().strip():
+            return "api"
+        return "local"
+
+    @property
     def usar_embedding_remoto(self) -> bool:
-        if self.embedding_provedor == "api":
-            return True
-        if self.embedding_provedor == "local":
-            return False
-        return bool(self.hf_api_token and self.hf_api_token.get_secret_value().strip())
+        return self.provedor_embedding_efetivo in {"api", "cloudflare"}
 
     @property
     def em_producao(self) -> bool:

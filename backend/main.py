@@ -8,9 +8,10 @@ raiz_projeto = Path(__file__).resolve().parent.parent
 if str(raiz_projeto) not in sys.path:
     sys.path.insert(0, str(raiz_projeto))
 
-from fastapi import APIRouter, FastAPI, Request, status
+from fastapi import APIRouter, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.api.routes import chat, saude
 from backend.core.config import Settings, obter_settings
@@ -18,13 +19,6 @@ from backend.core.logging_config import configurar_logging
 from backend.core.rate_limit import LimitadorRequisicoes
 
 logger = logging.getLogger(__name__)
-
-CABECALHOS_SEGURANCA = {
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-}
 
 
 def _inicializar_servicos(app: FastAPI, settings: Settings) -> None:
@@ -39,7 +33,39 @@ def _inicializar_servicos(app: FastAPI, settings: Settings) -> None:
     logger.info("Pipeline RAG pronto.")
 
 
-def create_app(settings: Settings | None = None, inicializar_servicos: bool = True) -> FastAPI:
+def _registrar_frontend(app: FastAPI, diretorio_frontend: Path) -> None:
+    if not diretorio_frontend.is_dir():
+        return
+    base = diretorio_frontend.resolve()
+    index_html = base / "index.html"
+    if not index_html.is_file():
+        return
+
+    assets = base / "assets"
+    if assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    async def servir_raiz():
+        return FileResponse(index_html)
+
+    @app.get("/{caminho:path}", include_in_schema=False)
+    async def servir_arquivo_ou_spa(caminho: str):
+        if caminho in {"api", "docs", "redoc", "openapi.json"} or caminho.startswith("api/"):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        destino = (base / caminho).resolve()
+        if destino.is_relative_to(base) and destino.is_file():
+            return FileResponse(destino)
+        if "." not in Path(caminho).name:
+            return FileResponse(index_html)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+
+def create_app(
+    settings: Settings | None = None,
+    inicializar_servicos: bool = True,
+    frontend_dist: Path | None = None,
+) -> FastAPI:
     settings = settings or obter_settings()
 
     @asynccontextmanager
@@ -77,8 +103,15 @@ def create_app(settings: Settings | None = None, inicializar_servicos: bool = Tr
     @app.middleware("http")
     async def adicionar_cabecalhos_seguranca(request: Request, call_next):
         resposta = await call_next(request)
-        for nome, valor in CABECALHOS_SEGURANCA.items():
-            resposta.headers.setdefault(nome, valor)
+        resposta.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resposta.headers.setdefault("Referrer-Policy", "no-referrer")
+        cache_control = (
+            "public, max-age=31536000, immutable"
+            if request.url.path.startswith("/assets/")
+            else "no-store"
+        )
+        resposta.headers.setdefault("Cache-Control", cache_control)
+        resposta.headers.setdefault("X-Frame-Options", "DENY")
         return resposta
 
     @app.exception_handler(Exception)
@@ -93,6 +126,11 @@ def create_app(settings: Settings | None = None, inicializar_servicos: bool = Tr
     api_v1.include_router(saude.router)
     api_v1.include_router(chat.router)
     app.include_router(api_v1)
+
+    _registrar_frontend(
+        app,
+        frontend_dist if frontend_dist is not None else raiz_projeto / "frontend" / "dist",
+    )
 
     return app
 

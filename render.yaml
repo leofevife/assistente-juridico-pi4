@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: assistente-juridico-cdc
+    runtime: docker
+    plan: free
+    branch: main
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: AMBIENTE
+        value: producao
+      - key: EMBEDDING_PROVEDOR
+        value: cloudflare
+      - key: CLOUDFLARE_MODELO_EMBEDDING
+        value: "@cf/baai/bge-m3"
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
