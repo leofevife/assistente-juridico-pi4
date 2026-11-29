@@ -12,6 +12,10 @@ services:
         value: cloudflare
       - key: CLOUDFLARE_MODELO_EMBEDDING
         value: "@cf/baai/bge-m3"
+      - key: RATE_LIMIT_REQUISICOES
+        value: "3"
+      - key: RATE_LIMIT_JANELA_SEGUNDOS
+        value: "60"
       - key: QDRANT_URL
         sync: false
       - key: QDRANT_API_KEY
