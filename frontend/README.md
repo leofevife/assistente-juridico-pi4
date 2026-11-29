@@ -32,11 +32,15 @@ frontend/
 │   ├── utils/
 │   │   ├── fontes.ts                 # Limpeza e deduplicação dos trechos do CDC
 │   │   └── markdown.ts               # Sanitização HTML e linkagem das citações de artigos
-│   ├── App.vue
+│   ├── App.vue                       # Layout em duas colunas, cabeçalho e rodapé com badge do GitHub
 │   └── main.ts
+├── .env.example
+├── env.d.ts
 ├── index.html
 ├── package.json
+├── tsconfig.app.json
 ├── tsconfig.json
+├── tsconfig.node.json
 └── vite.config.ts
 ```
 
@@ -55,6 +59,15 @@ frontend/
    Acesse: **http://localhost:5173**
 
    > Em desenvolvimento, o Vite faz proxy automático de `/api` para `http://localhost:8000`, evitando problemas de CORS.
+
+## Variáveis de ambiente
+
+Copie [.env.example](.env.example) para `frontend/.env` caso precise customizar o endpoint da API ou do proxy em desenvolvimento:
+
+| Variável | Descrição | Padrão em [.env.example](.env.example) |
+|---|---|---|
+| `VITE_API_URL` | URL pública da API em produção (em desenvolvimento, deixe vazio para usar o proxy do Vite) | *(vazio)* |
+| `VITE_PROXY_BACKEND` | Destino do proxy do Vite durante o desenvolvimento (não vai para o bundle) | `http://localhost:8000` |
 
 ## Comandos disponíveis
 

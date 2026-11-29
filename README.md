@@ -55,6 +55,7 @@ flowchart LR
 | **Embeddings & Banco Vetorial** | `BAAI/bge-m3` (1024 dimensões) via `HuggingFaceEndpointEmbeddings` (`hf-inference` HTTP em produção) ou `HuggingFaceEmbeddings` local (`sentence-transformers`), Qdrant Cloud (`langchain-qdrant`, `qdrant-client`) |
 | **Ingestão de Dados** | `pdfplumber` e expressões regulares em Python com preservação de `Título`, `Capítulo`, `Seção` e `Artigo` |
 | **Testes & Avaliação** | `pytest` + `httpx` (70 testes Python), Vitest + `@vue/test-utils` + `jsdom` (32 testes frontend), `ragas==0.4.4` |
+| **Automação (CI)** | GitHub Actions (`manter-qdrant-ativo.yml` — leitura periódica a cada 3 dias para evitar hibernação do cluster gratuito no Qdrant Cloud) |
 
 ---
 
@@ -62,6 +63,9 @@ flowchart LR
 
 ```text
 assistente-juridico/
+├── .github/
+│   └── workflows/
+│       └── manter-qdrant-ativo.yml  # Rotina agendada (a cada 3 dias) para manter o Qdrant Cloud ativo
 ├── backend/                     # API FastAPI, configurações, retriever híbrido e serviço RAG
 │   ├── api/                     # Rotas (/api/v1/health, /api/v1/ready, /api/v1/chat), schemas e dependências
 │   ├── core/                    # Configurações (.env), logging estruturado e rate limiter por IP
@@ -177,6 +181,23 @@ npm run dev
 
 - Interface web: `http://localhost:5173`
 - Em desenvolvimento, o Vite faz proxy automático das chamadas de API para `http://localhost:8000` (configurável em [frontend/.env.example](frontend/.env.example)).
+
+---
+
+## Manutenção do Cluster Qdrant Cloud (GitHub Actions)
+
+O workflow [manter-qdrant-ativo.yml](.github/workflows/manter-qdrant-ativo.yml) executa automaticamente a cada 3 dias às `09:00 UTC` (`cron: '0 9 */3 * *'`) e também oferece disparo manual (`workflow_dispatch`), evitando a suspensão por inatividade do cluster gratuito no Qdrant Cloud.
+
+- **Operação executada:** envia uma requisição `POST /collections/cdc_vetores/points/scroll` com `limit: 1`, `with_payload: false` e `with_vector: false` para registrar atividade real de leitura na coleção.
+- **Secrets obrigatórios:** cadastre `QDRANT_URL` e `QDRANT_API_KEY` em **Settings → Secrets and variables → Actions** no repositório do GitHub.
+- **Execução manual:** acesse a aba **Actions → Manter Qdrant Ativo → Run workflow**, ou execute via GitHub CLI:
+
+```bash
+gh workflow run manter-qdrant-ativo.yml --ref main
+```
+
+> [!NOTE]
+> O GitHub Actions pode pausar workflows `schedule` automaticamente após 60 dias sem commits no repositório; caso aconteça, basta reativá-lo na aba **Actions**.
 
 ---
 

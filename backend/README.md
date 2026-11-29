@@ -117,4 +117,5 @@ O detalhamento por caso e os relatórios completos estão em [avaliacao/README.m
 - Prompt instrui o LLM a ignorar tentativas de alterar suas regras (mitigação de prompt injection).
 - Cliente de embedding e conexões são inicializados uma única vez no startup (lifespan); em modo remoto (`EMBEDDING_PROVEDOR=api` ou `auto` com `HF_API_TOKEN`), o servidor não carrega `BAAI/bge-m3` na memória RAM local.
 - O rate limit é em memória (por instância). Para múltiplas réplicas, substituir por armazenamento compartilhado (ex: Redis).
+- O workflow [manter-qdrant-ativo.yml](../.github/workflows/manter-qdrant-ativo.yml) executa uma leitura leve a cada 3 dias no Qdrant Cloud via GitHub Actions (usando os secrets `QDRANT_URL` e `QDRANT_API_KEY`) para evitar a hibernação do cluster gratuito.
 
